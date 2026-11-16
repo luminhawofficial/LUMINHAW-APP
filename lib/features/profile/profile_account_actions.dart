@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:luminhaw/core/services/ai_conversation_service.dart';
-import 'package:luminhaw/core/services/local_plant_data_store.dart';
-import 'package:luminhaw/core/services/saved_plant_details_store.dart';
+import 'package:luminhaw/core/services/account_deletion_request_service.dart';
 import 'package:luminhaw/core/services/supabase_backend.dart';
 
 Future<void> confirmAndDeleteAccount(BuildContext context) async {
@@ -13,12 +11,13 @@ Future<void> confirmAndDeleteAccount(BuildContext context) async {
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text('Delete your account?'),
+      title: const Text('Request account deletion?'),
       content: Text(
-        'This permanently deletes your account and associated cloud data. '
-        'This account’s locally stored saved Library plant details and care-task data will also be removed. '
+        'Your request will be sent to an administrator for review. '
+        'Your account and cloud data will remain until the request is approved. '
+        'If approved, this account’s locally stored saved Library plant details and care-task data will also be removed. '
         'Device-only records created while signed out remain on this device.'
-        '${requiresPassword ? '' : ' For Google accounts, sign in again shortly before deleting.'}',
+        '${requiresPassword ? '' : ' For Google accounts, verify with Google before submitting.'}',
       ),
       actions: [
         TextButton(
@@ -28,12 +27,43 @@ Future<void> confirmAndDeleteAccount(BuildContext context) async {
         TextButton(
           onPressed: () => Navigator.pop(context, true),
           style: TextButton.styleFrom(foregroundColor: Colors.red.shade800),
-          child: const Text('Delete permanently'),
+          child: const Text('Request deletion'),
         ),
       ],
     ),
   );
   if (!context.mounted || confirmed != true) return;
+
+  if (!requiresPassword &&
+      !SupabaseAuthService.isCurrentSessionRecentlyAuthenticated) {
+    try {
+      final launched =
+          await SupabaseAuthService.startGoogleAccountDeletionReauthentication();
+      if (!context.mounted) return;
+      if (!launched) {
+        throw StateError('Google sign-in did not open. Please try again.');
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Complete Google sign-in, then tap Delete account again to submit your request.',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Could not verify with Google: '
+              '${error.toString().replaceFirst('Bad state: ', '')}',
+            ),
+          ),
+        );
+      }
+    }
+    return;
+  }
 
   String? password;
   if (requiresPassword) {
@@ -45,45 +75,42 @@ Future<void> confirmAndDeleteAccount(BuildContext context) async {
   }
 
   try {
-    await SupabaseAuthService.deleteAccount(password: password);
+    await SupabaseAuthService.requestAccountDeletion(password: password);
   } catch (error) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not delete your account: $error')),
+        SnackBar(
+          content: Text(
+            'Could not submit your deletion request: '
+            '${error.toString().replaceFirst('Bad state: ', '')}',
+          ),
+        ),
       );
     }
     return;
   }
 
-  final localDataErrors = <String>[];
   try {
-    await LocalPlantDataStore.instance.clearPersonalData(ownerId: userId);
+    await AccountDeletionRequestService.rememberRequest(userId);
   } catch (error) {
-    localDataErrors.add(error.toString());
-  }
-  try {
-    await SavedPlantDetailsStore.instance.clearPersonalData(ownerId: userId);
-  } catch (error) {
-    localDataErrors.add(error.toString());
-  }
-  try {
-    await AiConversationService.clearPersonalData(ownerId: userId);
-  } catch (error) {
-    localDataErrors.add(error.toString());
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Your request was submitted, but its local status could not be '
+            'saved. Restart the app while online to check its status: $error',
+          ),
+        ),
+      );
+    }
   }
   if (!context.mounted) return;
 
-  Navigator.pushNamedAndRemoveUntil(context, '/welcome', (_) => false);
-  if (localDataErrors.isNotEmpty) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Account deleted, but some local data could not be cleared: '
-          '${localDataErrors.join('; ')}',
-        ),
-      ),
-    );
-  }
+  Navigator.pushNamedAndRemoveUntil(
+    context,
+    '/account-deletion-status',
+    (_) => false,
+  );
 }
 
 class _DeleteAccountReauthenticationDialog extends StatefulWidget {

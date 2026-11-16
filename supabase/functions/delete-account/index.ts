@@ -2,10 +2,6 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { authenticatedUserId, enforceRateLimit } from "../_shared/auth.ts";
 import { corsHeaders, jsonResponse } from "../_shared/http.ts";
 
-type AdminClient = ReturnType<typeof createClient<any>>;
-
-const bucketNames = ["plant-photos", "premium-payment-proofs", "avatars"];
-const pageSize = 100;
 const recentAuthenticationWindowSeconds = 5 * 60;
 
 function isRecentlyAuthenticated(request: Request): boolean {
@@ -35,50 +31,6 @@ function isRecentlyAuthenticated(request: Request): boolean {
   } catch {
     return false;
   }
-}
-
-async function removeUserPhotos(
-  admin: AdminClient,
-  userId: string,
-  bucketName: string,
-): Promise<void> {
-  async function collectFiles(folder: string): Promise<void> {
-    for (;;) {
-      const { data, error } = await admin.storage.from(bucketName).list(
-        folder,
-        { limit: pageSize, offset: 0 },
-      );
-      if (error) throw error;
-      if (data.length === 0) break;
-
-      const directories: string[] = [];
-      const paths: string[] = [];
-      for (const entry of data) {
-        const path = `${folder}/${entry.name}`;
-        if (entry.id === null) {
-          directories.push(path);
-        } else {
-          paths.push(path);
-        }
-      }
-
-      for (const directory of directories) {
-        await collectFiles(directory);
-      }
-      for (let index = 0; index < paths.length; index += pageSize) {
-        const { error: removeError } = await admin.storage
-          .from(bucketName)
-          .remove(paths.slice(index, index + pageSize));
-        if (removeError) throw removeError;
-      }
-
-      if (paths.length === 0 && directories.length === 0) {
-        throw new Error("Storage cleanup could not make progress.");
-      }
-    }
-  }
-
-  await collectFiles(userId);
 }
 
 Deno.serve(async (request: Request): Promise<Response> => {
@@ -113,28 +65,44 @@ Deno.serve(async (request: Request): Promise<Response> => {
     return jsonResponse({ error: { code: "function_not_configured" } }, 503);
   }
 
-  const admin = createClient(supabaseUrl, serviceRoleKey, {
+  const service = createClient(supabaseUrl, serviceRoleKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
 
   try {
-    for (const bucketName of bucketNames) {
-      await removeUserPhotos(admin, userId, bucketName);
+    const { data, error } = await service.rpc(
+      "submit_account_deletion_request",
+      { p_user_id: userId },
+    );
+    if (error) throw error;
+    const deletionRequest = Array.isArray(data) ? data[0] : null;
+    if (
+      !deletionRequest ||
+      typeof deletionRequest.request_id !== "string" ||
+      typeof deletionRequest.status !== "string"
+    ) {
+      throw new Error("Account deletion request was not returned.");
     }
-    const { error } = await admin.auth.admin.deleteUser(userId);
-    if (error) {
-      console.error("Account deletion failed:", error.code);
-      return jsonResponse({ error: { code: "account_deletion_failed" } }, 502);
+    if (deletionRequest.status === "processing") {
+      return jsonResponse(
+        { error: { code: "account_deletion_processing" } },
+        409,
+      );
     }
-    return jsonResponse({ deleted: true });
+
+    return jsonResponse({
+      requested: true,
+      status: "pending",
+      request_id: deletionRequest.request_id,
+    }, 202);
   } catch (error) {
     console.error(
-      "Account deletion cleanup failed:",
+      "Account deletion request failed:",
       error instanceof Error ? error.name : "unknown error",
     );
     return jsonResponse(
-      { error: { code: "account_deletion_cleanup_failed" } },
-      502,
+      { error: { code: "account_deletion_request_failed" } },
+      503,
     );
   }
 });

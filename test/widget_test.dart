@@ -336,6 +336,8 @@ void main() {
               const Scaffold(body: Text('Verification pending')),
           '/login': (_) => const Scaffold(body: Text('Login required')),
           '/home': (_) => const Scaffold(body: Text('Luminhaw home')),
+          '/account-deletion-status': (_) =>
+              const Scaffold(body: Text('Deletion request pending')),
           '/update-password': (_) =>
               const Scaffold(body: Text('Update password')),
         },
@@ -351,11 +353,51 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Luminhaw home'), findsOneWidget);
 
+    handleAuthNavigation(
+      AuthChangeEvent.signedIn,
+      emailVerified: true,
+      accountDeletionPending: true,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Deletion request pending'), findsOneWidget);
+
     handleAuthNavigation(AuthChangeEvent.signedOut, emailVerified: false);
     await tester.pumpAndSettle();
     expect(find.text('Login required'), findsOneWidget);
   });
 
+  test('account deletion reauthentication does not navigate away', () {
+    expect(
+      shouldHandleAuthNavigation(
+        AuthChangeEvent.signedIn,
+        accountDeletionInProgress: true,
+        currentUserId: 'user-id',
+        eventUserId: 'user-id',
+      ),
+      isFalse,
+    );
+    expect(
+      shouldHandleAuthNavigation(
+        AuthChangeEvent.signedOut,
+        accountDeletionInProgress: true,
+        currentUserId: null,
+        eventUserId: null,
+      ),
+      isFalse,
+    );
+  });
+
+  test('stale sign-in events cannot reopen the dashboard after sign-out', () {
+    expect(
+      shouldHandleAuthNavigation(
+        AuthChangeEvent.signedIn,
+        accountDeletionInProgress: false,
+        currentUserId: null,
+        eventUserId: 'deleted-user',
+      ),
+      isFalse,
+    );
+  });
   testWidgets(
     'library starts empty and searches online instead of sample data',
     (tester) async {

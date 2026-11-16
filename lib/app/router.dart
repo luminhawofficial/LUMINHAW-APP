@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:luminhaw/core/models/plant_record.dart';
 import 'package:luminhaw/core/services/plant_identification_service.dart';
+import 'package:luminhaw/features/profile/account_deletion_status_page.dart';
 import 'package:luminhaw/features/ai_assistant/assistant_page.dart';
 import 'package:luminhaw/features/ai_assistant/ai_search_history_page.dart';
 import 'package:luminhaw/features/ai_assistant/lumin_assistant_overlay.dart';
@@ -24,6 +25,7 @@ import 'package:luminhaw/features/subscription/subscription_pages.dart';
 import 'package:luminhaw/features/subscription/premium_payment_page.dart';
 import 'package:luminhaw/features/admin/admin_plant_catalog_page.dart';
 import 'package:luminhaw/features/admin/admin_payment_review_page.dart';
+import 'package:luminhaw/features/admin/admin_account_deletion_review_page.dart';
 
 class LuminhawRouter {
   LuminhawRouter._();
@@ -36,6 +38,7 @@ class LuminhawRouter {
     '/onboarding': (_) => const OnboardingPage(),
     '/home': (_) => const AppShell(),
     '/login': (_) => const LoginPage(),
+    '/account-deletion-status': (_) => const AccountDeletionStatusPage(),
     '/signup': (_) => const SignUpPage(),
     '/verification': (context) =>
         VerificationPage(email: _emailArgument(context)),
@@ -75,6 +78,7 @@ class LuminhawRouter {
     '/premium': _assistantOverlay((_) => const PremiumPage()),
     '/payment': _assistantOverlay((_) => const PremiumPaymentPage()),
     '/admin/payments': (_) => const AdminPaymentReviewPage(),
+    '/admin/account-deletions': (_) => const AdminAccountDeletionReviewPage(),
     '/admin/plants': (_) => const AdminPlantCatalogPage(),
     '/ai-history': _assistantOverlay((_) => const AiSearchHistoryPage()),
     '/assistant': (context) =>

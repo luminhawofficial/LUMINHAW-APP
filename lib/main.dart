@@ -3,6 +3,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show AuthChangeEvent;
 
 import 'app/app.dart';
+import 'core/services/account_deletion_request_service.dart';
 import 'core/services/app_version_service.dart';
 import 'core/services/plan_entitlement_store.dart';
 import 'core/services/plant_notification_service.dart';
@@ -14,10 +15,12 @@ export 'app/app.dart';
 void handleAuthNavigation(
   AuthChangeEvent event, {
   required bool emailVerified,
+  bool accountDeletionPending = false,
 }) {
   final route = switch (event) {
     AuthChangeEvent.passwordRecovery => '/update-password',
-    AuthChangeEvent.signedIn when emailVerified => '/home',
+    AuthChangeEvent.signedIn when emailVerified =>
+      accountDeletionPending ? '/account-deletion-status' : '/home',
     AuthChangeEvent.signedOut => '/login',
     _ => null,
   };
@@ -33,6 +36,26 @@ void handleAuthNavigation(
   } else {
     navigate();
   }
+}
+
+@visibleForTesting
+bool shouldHandleAuthNavigation(
+  AuthChangeEvent event, {
+  required bool accountDeletionInProgress,
+  required String? currentUserId,
+  required String? eventUserId,
+}) {
+  if (accountDeletionInProgress &&
+      (event == AuthChangeEvent.signedIn ||
+          event == AuthChangeEvent.signedOut)) {
+    return false;
+  }
+  return switch (event) {
+    AuthChangeEvent.signedIn =>
+      currentUserId != null && currentUserId == eventUserId,
+    AuthChangeEvent.signedOut => currentUserId == null,
+    _ => true,
+  };
 }
 
 Future<void> main() async {
@@ -77,13 +100,25 @@ Future<void> main() async {
   if (SupabaseBackend.isInitialized) {
     SupabaseBackend.client.auth.onAuthStateChange.listen(
       (authState) async {
+        final googleAccountDeletionReauthEvent =
+            authState.event == AuthChangeEvent.signedIn &&
+            SupabaseAuthService.completeGoogleAccountDeletionReauthentication(
+              userId: authState.session?.user.id,
+              accessToken: authState.session?.accessToken,
+            );
+        final accountDeletionAuthEvent =
+            (SupabaseAuthService.isAccountDeletionInProgress ||
+                googleAccountDeletionReauthEvent) &&
+            (authState.event == AuthChangeEvent.signedIn ||
+                authState.event == AuthChangeEvent.signedOut);
         if (authState.event == AuthChangeEvent.passwordRecovery) {
           SupabaseAuthService.recordPasswordRecoverySession(authState.session);
         } else if (authState.event == AuthChangeEvent.signedIn ||
             authState.event == AuthChangeEvent.signedOut) {
           SupabaseAuthService.clearPasswordRecoverySession();
         }
-        if (authState.event == AuthChangeEvent.signedIn) {
+        if (authState.event == AuthChangeEvent.signedIn &&
+            !accountDeletionAuthEvent) {
           try {
             await SupabaseAuthService.ensureCurrentUserProfile();
           } catch (error, stackTrace) {
@@ -96,10 +131,66 @@ Future<void> main() async {
             );
           }
         }
-        handleAuthNavigation(
-          authState.event,
-          emailVerified: authState.session?.user.emailConfirmedAt != null,
-        );
+        var accountDeletionPending = false;
+        final canNavigate =
+            !accountDeletionAuthEvent &&
+            shouldHandleAuthNavigation(
+              authState.event,
+              accountDeletionInProgress:
+                  SupabaseAuthService.isAccountDeletionInProgress,
+              currentUserId: SupabaseAuthService.currentUser?.id,
+              eventUserId: authState.session?.user.id,
+            );
+        if (canNavigate &&
+            authState.event == AuthChangeEvent.signedIn &&
+            authState.session?.user.emailConfirmedAt != null) {
+          final userId = authState.session!.user.id;
+          try {
+            final request =
+                await AccountDeletionRequestService.readCurrentRequest();
+            final wasRemembered =
+                await AccountDeletionRequestService.hasRememberedRequest(
+                  userId,
+                );
+            accountDeletionPending =
+                request?['status'] == 'pending' ||
+                request?['status'] == 'processing' ||
+                (request?['status'] == 'rejected' && wasRemembered) ||
+                (request == null && wasRemembered);
+            if (request != null) {
+              await AccountDeletionRequestService.rememberRequest(userId);
+            }
+          } catch (error, stackTrace) {
+            accountDeletionPending = true;
+            FlutterError.reportError(
+              FlutterErrorDetails(
+                exception: error,
+                stack: stackTrace,
+                library: 'account deletion request status',
+              ),
+            );
+          }
+        }
+        if (canNavigate) {
+          handleAuthNavigation(
+            authState.event,
+            emailVerified: authState.session?.user.emailConfirmedAt != null,
+            accountDeletionPending: accountDeletionPending,
+          );
+        }
+        if (googleAccountDeletionReauthEvent) {
+          final context = appNavigatorKey.currentContext;
+          if (context != null && context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Google verification complete. Tap Delete account again to submit your request.',
+                ),
+              ),
+            );
+          }
+        }
+
         try {
           await PlanEntitlementStore.instance.refreshFromServer();
         } catch (error, stackTrace) {

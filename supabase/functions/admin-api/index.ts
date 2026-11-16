@@ -4,6 +4,7 @@ import {
 } from "https://esm.sh/@supabase/supabase-js@2";
 import { authenticatedUserId, enforceRateLimit } from "../_shared/auth.ts";
 import { isValidAnnouncementSchedule } from "../_shared/announcements.ts";
+import { removeAllUserPhotos } from "../_shared/account-deletion.ts";
 import { deliverPaymentNotification } from "../_shared/payment-email.ts";
 import { corsHeaders, jsonResponse, readJsonBody } from "../_shared/http.ts";
 import { parseAdminPlantCatalogInput } from "./plant-catalog-input.ts";
@@ -283,6 +284,202 @@ async function listPayments(
   });
 }
 
+async function listAccountDeletionRequests(
+  context: AdminContext,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  if (!hasRole(context.role, ["admin"])) {
+    return jsonResponse({ error: { code: "insufficient_role" } }, 403);
+  }
+
+  const offset = Number.isInteger(body.offset) ? Number(body.offset) : 0;
+  const limit = Number.isInteger(body.limit) ? Number(body.limit) : 50;
+  if (offset < 0 || offset > 100_000 || limit < 1 || limit > 100) {
+    return jsonResponse(
+      { error: { code: "invalid_account_deletion_query" } },
+      400,
+    );
+  }
+
+  const { data: requests, error } = await context.client
+    .from("account_deletion_requests")
+    .select("id, user_id, requested_at")
+    .eq("status", "pending")
+    .order("requested_at", { ascending: true })
+    .range(offset, offset + limit - 1);
+  if (error) {
+    console.error("Account deletion requests query failed:", error.code);
+    return jsonResponse(
+      { error: { code: "account_deletion_requests_unavailable" } },
+      503,
+    );
+  }
+
+  const rows = await Promise.all((requests ?? []).map(async (request) => {
+    const { data, error: userError } = await context.client.auth.admin
+      .getUserById(request.user_id);
+    if (userError || !data.user) {
+      console.error(
+        "Account deletion requester lookup failed:",
+        userError?.name ?? "user_not_found",
+      );
+      return null;
+    }
+
+    const metadata = data.user.user_metadata ?? {};
+    const displayName = [metadata.full_name, metadata.name]
+      .find((value) => typeof value === "string" && value.trim().length > 0);
+    return {
+      ...request,
+      email: data.user.email ?? null,
+      display_name: typeof displayName === "string" ? displayName.trim() : null,
+    };
+  }));
+  if (rows.some((row) => row === null)) {
+    return jsonResponse(
+      { error: { code: "account_deletion_user_details_unavailable" } },
+      503,
+    );
+  }
+
+  return jsonResponse({
+    requests: rows,
+    hasMore: (requests ?? []).length === limit,
+    nextOffset: offset + (requests ?? []).length,
+  });
+}
+
+async function reviewAccountDeletionRequest(
+  context: AdminContext,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  if (!hasRole(context.role, ["admin"])) {
+    return jsonResponse({ error: { code: "insufficient_role" } }, 403);
+  }
+
+  const requestId = body.request_id;
+  const decision = body.decision;
+  const rejectionReason = body.rejection_reason;
+  const reason = typeof rejectionReason === "string"
+    ? rejectionReason.trim()
+    : "";
+  if (
+    typeof requestId !== "string" ||
+    !uuidPattern.test(requestId) ||
+    (decision !== "approve" && decision !== "reject") ||
+    (decision === "reject" && rejectionReason !== undefined &&
+      (typeof rejectionReason !== "string" || reason.length < 1 ||
+        reason.length > 1000))
+  ) {
+    return jsonResponse(
+      { error: { code: "invalid_account_deletion_review" } },
+      400,
+    );
+  }
+
+  if (decision === "reject") {
+    const { data, error } = await context.client
+      .from("account_deletion_requests")
+      .update({
+        status: "rejected",
+        reviewed_at: new Date().toISOString(),
+        reviewed_by: context.userId,
+        rejection_reason: reason || null,
+      })
+      .eq("id", requestId)
+      .eq("status", "pending")
+      .select("id")
+      .maybeSingle();
+    if (error || !data) {
+      console.error(
+        "Account deletion rejection failed:",
+        error?.code ?? "request_not_pending",
+      );
+      return jsonResponse(
+        { error: { code: "account_deletion_review_conflict" } },
+        409,
+      );
+    }
+
+    const auditLogged = await writeAudit(
+      context,
+      "account_deletion.rejected",
+      "account_deletion_request",
+      requestId,
+    );
+    return jsonResponse({ rejected: true, audit_logged: auditLogged });
+  }
+
+  const { data: request, error: claimError } = await context.client
+    .from("account_deletion_requests")
+    .update({
+      status: "processing",
+      reviewed_by: context.userId,
+    })
+    .eq("id", requestId)
+    .eq("status", "pending")
+    .select("user_id")
+    .maybeSingle();
+  if (claimError || !request) {
+    console.error(
+      "Account deletion approval claim failed:",
+      claimError?.code ?? "request_not_pending",
+    );
+    return jsonResponse(
+      { error: { code: "account_deletion_review_conflict" } },
+      409,
+    );
+  }
+
+  const restorePendingRequest = async (): Promise<void> => {
+    const { error } = await context.client
+      .from("account_deletion_requests")
+      .update({ status: "pending", reviewed_by: null })
+      .eq("id", requestId)
+      .eq("status", "processing");
+    if (error) {
+      console.error(
+        "Account deletion request could not be restored:",
+        error.code,
+      );
+    }
+  };
+
+  try {
+    await removeAllUserPhotos(context.client, request.user_id);
+  } catch (error) {
+    console.error(
+      "Approved account photo cleanup failed:",
+      error instanceof Error ? error.name : "unknown error",
+    );
+    await restorePendingRequest();
+    return jsonResponse(
+      { error: { code: "account_deletion_cleanup_failed" } },
+      502,
+    );
+  }
+
+  const { error: deleteError } = await context.client.auth.admin.deleteUser(
+    request.user_id,
+  );
+  if (deleteError) {
+    console.error("Approved account deletion failed:", deleteError.code);
+    await restorePendingRequest();
+    return jsonResponse(
+      { error: { code: "account_deletion_failed" } },
+      502,
+    );
+  }
+
+  const auditLogged = await writeAudit(
+    context,
+    "account_deletion.approved",
+    "account_deletion_request",
+    requestId,
+  );
+  return jsonResponse({ deleted: true, audit_logged: auditLogged });
+}
+
 async function listPlantRecords(
   context: AdminContext,
   table: "plant_identifications" | "plant_health_assessments",
@@ -386,6 +583,7 @@ async function handleAdminRequest(
         capabilities: {
           manage_roles: context.role === "admin",
           manage_payments: context.role === "admin",
+          manage_account_deletions: context.role === "admin",
           manage_plant_catalog: context.role === "admin",
           manage_users: context.role !== "moderator",
         },
@@ -602,6 +800,14 @@ async function handleAdminRequest(
 
     case "payments.list":
       return await listPayments(context, body);
+
+    case "account_deletion_requests.list":
+    case "account_deletions.list":
+      return await listAccountDeletionRequests(context, body);
+
+    case "account_deletion_requests.review":
+    case "account_deletions.review":
+      return await reviewAccountDeletionRequest(context, body);
 
     case "payments.review": {
       if (!hasRole(context.role, ["admin"])) {

@@ -37,6 +37,8 @@ class _ProfilePageState extends State<ProfilePage> {
       final capabilities = data['capabilities'] as Map;
       return {
         'manage_payments': capabilities['manage_payments'] == true,
+        'manage_account_deletions':
+            capabilities['manage_account_deletions'] == true,
         'manage_plant_catalog': capabilities['manage_plant_catalog'] == true,
       };
     } catch (_) {
@@ -180,6 +182,15 @@ class _ProfilePageState extends State<ProfilePage> {
                           title: 'GCash payment review',
                           onTap: () =>
                               Navigator.pushNamed(context, '/admin/payments'),
+                        ),
+                      if (capabilities['manage_account_deletions'] == true)
+                        _ProfileLink(
+                          icon: Icons.person_remove_outlined,
+                          title: 'Account deletion requests',
+                          onTap: () => Navigator.pushNamed(
+                            context,
+                            '/admin/account-deletions',
+                          ),
                         ),
                       if (capabilities['manage_plant_catalog'] == true)
                         _ProfileLink(

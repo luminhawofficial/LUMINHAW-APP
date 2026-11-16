@@ -275,6 +275,19 @@ class SupabaseBackend {
 class SupabaseAuthService {
   SupabaseAuthService._();
 
+  static bool _accountDeletionInProgress = false;
+  static String? _googleDeletionReauthUserId;
+  static DateTime? _googleDeletionReauthStartedAt;
+
+  static bool get isAccountDeletionInProgress => _accountDeletionInProgress;
+
+  static bool get isGoogleAccountDeletionReauthInProgress {
+    final startedAt = _googleDeletionReauthStartedAt;
+    return _googleDeletionReauthUserId == currentUser?.id &&
+        startedAt != null &&
+        DateTime.now().difference(startedAt) <= const Duration(minutes: 5);
+  }
+
   static User? get currentUser => SupabaseBackend.isInitialized
       ? SupabaseBackend.client.auth.currentUser
       : null;
@@ -327,6 +340,92 @@ class SupabaseAuthService {
         OAuthProvider.google,
         redirectTo: SupabaseBackend.googleOAuthRedirectUri,
       );
+
+  static Future<bool> startGoogleAccountDeletionReauthentication() async {
+    final user = currentUser;
+    if (user == null || !hasGoogleProvider || hasEmailPasswordProvider) {
+      throw StateError('This account cannot verify deletion with Google.');
+    }
+
+    _googleDeletionReauthUserId = user.id;
+    _googleDeletionReauthStartedAt = DateTime.now();
+    try {
+      final launched = await SupabaseBackend.client.auth.signInWithOAuth(
+        OAuthProvider.google,
+        redirectTo: SupabaseBackend.googleOAuthRedirectUri,
+        queryParams: {'prompt': 'select_account'},
+      );
+      if (!launched) _clearGoogleAccountDeletionReauthentication();
+      return launched;
+    } catch (_) {
+      _clearGoogleAccountDeletionReauthentication();
+      rethrow;
+    }
+  }
+
+  static bool completeGoogleAccountDeletionReauthentication({
+    required String? userId,
+    required String? accessToken,
+  }) {
+    if (!_isRecentlyAuthenticatedToken(accessToken, userId)) return false;
+    final matchesPendingReauth =
+        _googleDeletionReauthUserId == userId &&
+        isGoogleAccountDeletionReauthInProgress;
+    if (matchesPendingReauth) {
+      _clearGoogleAccountDeletionReauthentication();
+    }
+    return matchesPendingReauth;
+  }
+
+  static bool get isCurrentSessionRecentlyAuthenticated {
+    final session = SupabaseBackend.isInitialized
+        ? SupabaseBackend.client.auth.currentSession
+        : null;
+    return _isRecentlyAuthenticatedToken(
+      session?.accessToken,
+      session?.user.id,
+    );
+  }
+
+  @visibleForTesting
+  static bool hasRecentAuthentication({
+    required String? accessToken,
+    required String? userId,
+    DateTime? now,
+  }) => _isRecentlyAuthenticatedToken(accessToken, userId, now: now);
+
+  static bool _isRecentlyAuthenticatedToken(
+    String? accessToken,
+    String? userId, {
+    DateTime? now,
+  }) {
+    if (accessToken == null || userId == null) return false;
+    final tokenParts = accessToken.split('.');
+    if (tokenParts.length != 3) return false;
+
+    try {
+      final payload = jsonDecode(
+        utf8.decode(base64Url.decode(base64Url.normalize(tokenParts[1]))),
+      );
+      if (payload is! Map<String, dynamic> ||
+          payload['sub'] != userId ||
+          payload['auth_time'] is! int) {
+        return false;
+      }
+
+      final authenticatedAt = payload['auth_time'] as int;
+      final nowSeconds = (now ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
+      return authenticatedAt <= nowSeconds + 60 &&
+          nowSeconds - authenticatedAt <= 5 * 60;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static void _clearGoogleAccountDeletionReauthentication() {
+    _googleDeletionReauthUserId = null;
+    _googleDeletionReauthStartedAt = null;
+  }
 
   static Future<void> ensureCurrentUserProfile() async {
     final user = currentUser;
@@ -508,40 +607,59 @@ class SupabaseAuthService {
     if (error != null) throw ArgumentError(error);
   }
 
-  static Future<void> deleteAccount({String? password}) async {
+  static Future<void> requestAccountDeletion({String? password}) async {
     final client = SupabaseBackend.client;
     final user = currentUser;
     if (user == null || client.auth.currentSession == null) {
       throw StateError('Sign in before deleting your account.');
     }
 
-    if (!hasGoogleProvider || hasEmailPasswordProvider) {
-      final email = user.email;
-      if (email == null || password == null || password.isEmpty) {
-        throw StateError('Verify your account password before deleting it.');
-      }
-      final reauthenticated = await client.auth.signInWithPassword(
-        email: email,
-        password: password,
-      );
-      if (reauthenticated.user?.id != user.id ||
-          reauthenticated.session == null) {
-        throw StateError('Could not verify the account for deletion.');
-      }
-    }
-
+    _accountDeletionInProgress = true;
     try {
-      final response = await client.functions.invoke('delete-account');
-      if (response.status < 200 || response.status >= 300) {
-        throw StateError(_deletionErrorMessage(response.data));
+      late String deletionAccessToken;
+      if (!hasGoogleProvider || hasEmailPasswordProvider) {
+        final email = user.email;
+        if (email == null || password == null || password.isEmpty) {
+          throw StateError('Verify your account password before deleting it.');
+        }
+        final reauthenticated = await client.auth.signInWithPassword(
+          email: email,
+          password: password,
+        );
+        final session = reauthenticated.session;
+        if (reauthenticated.user?.id != user.id || session == null) {
+          throw StateError('Could not verify the account for deletion.');
+        }
+        deletionAccessToken = session.accessToken;
+      } else {
+        final session = client.auth.currentSession;
+        if (session == null ||
+            !_isRecentlyAuthenticatedToken(session.accessToken, user.id)) {
+          throw StateError(
+            'Verify your account with Google just before requesting deletion.',
+          );
+        }
+        deletionAccessToken = session.accessToken;
       }
-    } on FunctionException catch (error) {
-      throw StateError(_deletionErrorMessage(error.details));
+
+      try {
+        final response = await client.functions.invoke(
+          'delete-account',
+          headers: {'Authorization': 'Bearer $deletionAccessToken'},
+        );
+        if (response.status < 200 || response.status >= 300) {
+          throw StateError(accountDeletionFailureMessage(response.data));
+        }
+      } on FunctionException catch (error) {
+        throw StateError(accountDeletionFailureMessage(error.details));
+      }
+    } finally {
+      _accountDeletionInProgress = false;
     }
-    await client.auth.signOut();
   }
 
-  static String _deletionErrorMessage(Object? details) {
+  @visibleForTesting
+  static String accountDeletionFailureMessage(Object? details) {
     Object? payload = details;
     if (payload is String) {
       try {
@@ -551,9 +669,34 @@ class SupabaseAuthService {
       }
     }
     if (payload is Map) {
-      final error = payload['error'];
-      if (error is Map && error['code'] == 'reauthentication_required') {
-        return 'Sign in again just before deleting your account, then retry within five minutes.';
+      Object? error = payload['error'];
+      if (error is String) {
+        try {
+          error = jsonDecode(error);
+        } on FormatException {
+          error = null;
+        }
+      }
+      final code = error is Map ? error['code'] : payload['code'];
+      if (code is String) {
+        return switch (code) {
+          'reauthentication_required' => 'Sign in again just before deleting your account, then retry within five minutes.',
+          'authentication_required' || 'invalid_session' =>
+            'Your session expired. Sign in again, then retry account deletion.',
+          'email_verification_required' =>
+            'Verify your email address before deleting your account.',
+          'rate_limit_exceeded' =>
+            'Too many deletion attempts. Wait an hour, then try again.',
+          'rate_limit_unavailable' || 'function_not_configured' => 'The account deletion service is temporarily unavailable. Please contact support.',
+          'account_deletion_cleanup_failed' => 'Your account was not deleted because its stored files could not be removed. Please contact support.',
+          'account_deletion_failed' =>
+            'The account could not be deleted. Please contact support and provide error code "$code".',
+          'account_deletion_processing' => 'Your deletion request is already being processed by an administrator.',
+          'account_deletion_request_failed' =>
+            'Your request could not be submitted. Please try again later.',
+          _ =>
+            'Account deletion failed (error code: $code). Please contact support.',
+        };
       }
     }
     return 'Account deletion failed. Please try again.';

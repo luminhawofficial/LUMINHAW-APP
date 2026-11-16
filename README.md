@@ -173,7 +173,7 @@ Activate --> Database
 | Feature | What it does | Main implementation |
 | --- | --- | --- |
 | Introduction and onboarding | Introduces the app and saves the local onboarding-complete preference. | `lib/features/onboarding/onboarding_flow.dart` |
-| Authentication | Supports sign-in, sign-up, email verification, password reset and update, logout, and account deletion. On app launch, a changed installed version/build signs out the previous session and opens the login screen. | `lib/features/authentication/auth_screens.dart`, `lib/core/services/supabase_backend.dart`, `lib/core/services/app_version_service.dart` |
+| Authentication | Supports sign-in, sign-up, email verification, password reset and update, logout, and account deletion by password-verified request with administrator approval. Pending requests restrict app access; rejection restores access and approval deletes the account and its cloud records. On app launch, a changed installed version/build signs out the previous session and opens the login screen. | `lib/features/authentication/auth_screens.dart`, `lib/core/services/supabase_backend.dart`, `lib/core/services/app_version_service.dart` |
 | Dashboard and navigation | Five tabs: Home, Library, Scan, Garden, and Profile. Home offers plant-care content and shortcuts; the Lumin AI launcher appears on the dashboard and feature pages, not onboarding or authentication pages. | `lib/features/home/presentation/app_shell.dart`, `lib/features/ai_assistant/lumin_assistant_overlay.dart` |
 | Plant identification | Captures or selects a plant photo after consent and sends it to the server for identification. Plant.ID is tried first; Pl@ntNet is the fallback when configured. | `lib/features/scanner/scanner_page.dart`, `lib/core/services/plant_identification_service.dart`, `supabase/functions/plant-identification/index.ts` |
 | Scan results, Biology and Nutrients | Basic scan results show common/scientific names, family, genus/species when available, description, local names, and basic care. Advanced Biology and Nutrients sections are Premium-gated in the app; the `plant-enrich` endpoint also returns only Basic-allowed sourced fields to non-Premium accounts and excludes generated AI content. | `lib/features/scan_results/scan_result_page.dart`, `lib/core/services/plant_enrichment_service.dart`, `supabase/functions/plant-enrich/index.ts` |
@@ -279,7 +279,7 @@ Link and migrate a Supabase project, then deploy the app-facing functions:
 ```powershell
 supabase link --project-ref YOUR_PROJECT_REF
 supabase db push
-supabase functions deploy admin-api plant-identification plant-catalog plant-enrich plant-care plant-health assistant-chat
+supabase functions deploy admin-api plant-identification plant-catalog plant-enrich plant-care plant-health assistant-chat delete-account
 ```
 
 Configure API keys as Supabase Edge Function secrets (never as Flutter

@@ -1,23 +1,53 @@
 import 'package:flutter/material.dart';
 import 'package:luminhaw/core/constants/app_colors.dart';
+import 'package:luminhaw/core/services/account_deletion_request_service.dart';
 import 'package:luminhaw/core/services/supabase_backend.dart';
 import 'package:luminhaw/core/widgets/app_ui.dart';
 import 'package:luminhaw/features/authentication/auth_screens.dart';
 import 'package:luminhaw/features/home/presentation/app_shell.dart';
+import 'package:luminhaw/features/profile/account_deletion_status_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class AppEntry extends StatelessWidget {
   const AppEntry({super.key});
 
-  Future<bool> _hasCompletedIntro() async {
+  Future<Widget> _initialPage() async {
     final preferences = await SharedPreferences.getInstance();
-    return preferences.getBool('onboarding_complete') ?? false;
+    final hasCompletedIntro =
+        preferences.getBool('onboarding_complete') ?? false;
+    final session = SupabaseBackend.isInitialized
+        ? SupabaseBackend.client.auth.currentSession
+        : null;
+    if (session != null && !session.isExpired) {
+      try {
+        final request =
+            await AccountDeletionRequestService.readCurrentRequest();
+        final userId = session.user.id;
+        final wasRemembered =
+            await AccountDeletionRequestService.hasRememberedRequest(userId);
+        if (request?['status'] == 'pending' ||
+            request?['status'] == 'processing') {
+          await AccountDeletionRequestService.rememberRequest(userId);
+          return const AccountDeletionStatusPage();
+        }
+        if (request?['status'] == 'rejected' && wasRemembered) {
+          return const AccountDeletionStatusPage();
+        }
+        if (request == null && wasRemembered) {
+          return const AccountDeletionStatusPage();
+        }
+      } catch (_) {
+        return const AccountDeletionStatusPage();
+      }
+      return const AppShell();
+    }
+    return hasCompletedIntro ? const LoginPage() : const IntroPage();
   }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<bool>(
-      future: _hasCompletedIntro(),
+    return FutureBuilder<Widget>(
+      future: _initialPage(),
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return Scaffold(
@@ -51,13 +81,7 @@ class AppEntry extends StatelessWidget {
             ),
           );
         }
-        final session = SupabaseBackend.isInitialized
-            ? SupabaseBackend.client.auth.currentSession
-            : null;
-        if (session != null && !session.isExpired) {
-          return const AppShell();
-        }
-        return snapshot.data! ? const LoginPage() : const IntroPage();
+        return snapshot.data!;
       },
     );
   }
