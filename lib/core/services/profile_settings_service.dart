@@ -45,13 +45,13 @@ class ProfileSettingsService {
     if (usernameError != null) {
       throw ArgumentError.value(profile.username, 'username', usernameError);
     }
-    if (profile.dateOfBirth == null ||
-        profile.dateOfBirth!.isAfter(DateTime.now())) {
-      throw ArgumentError.value(
-        profile.dateOfBirth,
-        'dateOfBirth',
-        'Choose a valid date of birth.',
-      );
+    final birthDateError = ProfileDetails.birthDateError(profile.dateOfBirth);
+    if (birthDateError != null) {
+      throw ArgumentError.value(profile.dateOfBirth, 'dateOfBirth', birthDateError);
+    }
+    final phoneError = ProfileDetails.phoneNumberError(profile.phoneNumber);
+    if (phoneError != null) {
+      throw ArgumentError.value(profile.phoneNumber, 'phoneNumber', phoneError);
     }
     if (profile.bio.length > 150) {
       throw ArgumentError.value(profile.bio, 'bio', 'Maximum 150 characters.');

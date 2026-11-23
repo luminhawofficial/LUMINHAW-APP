@@ -28,7 +28,7 @@ class _GardenPageState extends State<GardenPage> {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        const AppHeader(),
+        const AppHeader(back: true),
         Expanded(
           child: FutureBuilder<void>(
             future: _loading,

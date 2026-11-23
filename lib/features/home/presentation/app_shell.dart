@@ -539,7 +539,7 @@ class _HomeGardenPreviewState extends State<_HomeGardenPreview> {
                         );
                         final addButton = TextButton(
                           onPressed: () =>
-                              Navigator.pushNamed(context, '/library'),
+                              Navigator.pushNamed(context, '/garden'),
                           child: const Text('Add a plant'),
                         );
                         if (constraints.maxWidth < 320) {

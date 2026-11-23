@@ -78,6 +78,26 @@ class ProfileDetails {
     return null;
   }
 
+  static String? birthDateError(DateTime? value, {DateTime? now}) {
+    if (value == null) return 'Date of birth is required.';
+    final today = now ?? DateTime.now();
+    final todayOnly = DateTime(today.year, today.month, today.day);
+    final valueOnly = DateTime(value.year, value.month, value.day);
+    if (!valueOnly.isBefore(todayOnly)) {
+      return 'Please enter a valid birthdate. Your birthdate must be earlier than today\'s date.';
+    }
+    return null;
+  }
+
+  static String? phoneNumberError(String? value) {
+    final phone = value?.trim() ?? '';
+    if (phone.isEmpty) return null;
+    if (!RegExp(r'^09\d{9}$').hasMatch(phone)) {
+      return 'Please enter a valid 11-digit Philippine mobile number starting with 09.';
+    }
+    return null;
+  }
+
   int? get age => ageOn(DateTime.now());
 
   int? ageOn(DateTime asOf) {

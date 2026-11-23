@@ -26,6 +26,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show AuthChangeEvent;
 import 'package:luminhaw/core/services/local_plant_data_store.dart';
 import 'package:luminhaw/core/services/plan_entitlement_store.dart';
+import 'package:luminhaw/core/services/plant_notification_service.dart';
 import 'package:luminhaw/features/ai_assistant/assistant_page.dart';
 import 'package:luminhaw/features/garden/garden_page.dart';
 import 'package:luminhaw/features/home/presentation/app_shell.dart';
@@ -38,6 +39,31 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+  });
+
+  testWidgets('notification bell shows and clears the unread dot', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({'onboarding_complete': true});
+    await tester.pumpWidget(const LuminhawApp());
+    await tester.pumpAndSettle();
+    await openHome(tester);
+
+    final unreadNotifications =
+        PlantNotificationService.instance.hasUnreadNotifications;
+    unreadNotifications.value = true;
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey('unread-notification-indicator')),
+      findsOneWidget,
+    );
+
+    unreadNotifications.value = false;
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey('unread-notification-indicator')),
+      findsNothing,
+    );
   });
 
   testWidgets('completed onboarding sends signed-out users to login', (
@@ -305,6 +331,8 @@ void main() {
 
     await tester.tap(find.text('Forgot password?'));
     await tester.pumpAndSettle();
+    expect(find.byTooltip('Notifications'), findsNothing);
+    expect(find.byTooltip('Basic plan'), findsNothing);
     await tester.tap(find.text('Send Reset Link'));
     await tester.pumpAndSettle();
     expect(find.text('Enter a valid email address'), findsOneWidget);
@@ -398,6 +426,7 @@ void main() {
       isFalse,
     );
   });
+
   testWidgets(
     'library starts empty and searches online instead of sample data',
     (tester) async {
@@ -499,6 +528,54 @@ void main() {
     await tester.tap(find.text('View all'));
     await tester.pumpAndSettle();
 
+    expect(find.text('My Garden'), findsOneWidget);
+    expect(find.byIcon(Icons.arrow_back), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Scan a Plant'), findsOneWidget);
+    expect(find.text('My Garden'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('dashboard empty-garden Add a plant opens My Garden', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({'onboarding_complete': true});
+    await tester.pumpWidget(const LuminhawApp());
+    await tester.pumpAndSettle();
+    await openHome(tester);
+
+    await tester.tap(find.text('Add a plant'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('My Garden'), findsOneWidget);
+    expect(find.text('Library'), findsNothing);
+    expect(find.text('Add a plant'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('profile My Garden back arrow returns to Profile', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({'onboarding_complete': true});
+    await tester.pumpWidget(const LuminhawApp());
+    await tester.pumpAndSettle();
+    await openHome(tester);
+
+    await tester.tap(find.text('Profile'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('My Garden'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('My Garden'), findsOneWidget);
+    expect(find.byIcon(Icons.arrow_back), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Profile'), findsWidgets);
     expect(find.text('My Garden'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

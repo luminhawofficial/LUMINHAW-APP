@@ -69,6 +69,9 @@ void main() {
     tester,
   ) async {
     PlanEntitlementStore.instance.tier.value = PlanTier.premium;
+    PlanEntitlementStore.instance.expiresAt.value = DateTime.now().toUtc().add(
+      const Duration(days: 1),
+    );
     final store = LocalPlantDataStore.instance;
     await store.load();
     await tester.pumpWidget(
@@ -154,6 +157,67 @@ void main() {
     expect(find.text(source), findsOneWidget);
   });
 
+  testWidgets('plant profile shows information before sources and references', (
+    tester,
+  ) async {
+    PlanEntitlementStore.instance.tier.value = PlanTier.premium;
+    PlanEntitlementStore.instance.expiresAt.value = DateTime.now().toUtc().add(
+      const Duration(days: 1),
+    );
+    const plant = PlantRecord(
+      commonName: 'Pechay',
+      scientificName: 'Brassica rapa',
+      category: 'Vegetable',
+      water: '',
+      image: '',
+      description: 'A leafy vegetable.',
+      source: 'GBIF',
+      imageUrl: 'https://example.com/pechay.jpg',
+      imageAttribution: 'Plant photographer',
+      imageReferenceUrl: 'https://example.com/photo',
+      enrichmentSources: {'dailyCare': 'Perenual'},
+      fieldReferences: {
+        'water_requirement': ['https://example.com/pechay-care'],
+      },
+    );
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: PlantDetailPage(
+            plant: plant,
+            enrichmentLoader: _pechayEnrichment,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final informationTop = tester.getTopLeft(find.text('Plant information')).dy;
+    final aboutTop = tester.getTopLeft(find.text('About this plant')).dy;
+    final careTop = tester.getTopLeft(find.text('Basic care')).dy;
+    final advancedTop = tester
+        .getTopLeft(find.text('Advanced plant information'))
+        .dy;
+    final sourcesTop = tester.getTopLeft(find.text('Sources & references')).dy;
+
+    expect(informationTop, lessThan(aboutTop));
+    expect(aboutTop, lessThan(careTop));
+    expect(careTop, lessThan(advancedTop));
+    expect(advancedTop, lessThan(sourcesTop));
+    expect(find.text('Plant record source'), findsOneWidget);
+    expect(find.text('Perenual'), findsOneWidget);
+    expect(
+      find.text('Photo credit: Plant photographer (cropped to fit)'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Photo source: https://example.com/photo'),
+      findsOneWidget,
+    );
+    expect(find.text('https://example.com/pechay-care'), findsOneWidget);
+  });
+
   testWidgets('manual Garden registration saves initial growth tracking data', (
     tester,
   ) async {
@@ -216,6 +280,14 @@ Future<PlantEnrichment> _emptyEnrichment(PlantRecord _) async =>
     const PlantEnrichment(
       fields: {},
       sources: {},
+      aiGeneratedFields: {},
+      unavailableFields: {},
+    );
+
+Future<PlantEnrichment> _pechayEnrichment(PlantRecord _) async =>
+    const PlantEnrichment(
+      fields: {'dailyCare': 'Water when the soil starts to dry.'},
+      sources: {'dailyCare': 'Perenual'},
       aiGeneratedFields: {},
       unavailableFields: {},
     );

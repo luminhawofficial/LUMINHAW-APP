@@ -350,7 +350,17 @@ production API quota in automated tests.
 The Android application ID is `com.luminhaw.plantcare`. Before producing a
 signed release, create a protected upload keystore and local
 `android/key.properties` from `android/key.properties.example`. Never commit
-the keystore or signing properties. Then build:
+the keystore or signing properties. To create a version-named APK, run:
+
+```powershell
+.\tool\build-apk.ps1 -Mode release
+```
+
+The APK is written to `build/app/outputs/flutter-apk` with a filename based on
+the `version` in `pubspec.yaml`, for example
+`LUMINHAW-v1.0.5-4023-release.apk`. Use `-Mode debug` for an unsigned debug
+build, or add `-SplitPerAbi` to name each ABI-specific APK separately. To build
+an app bundle for Google Play, run:
 
 ```powershell
 flutter build appbundle --release

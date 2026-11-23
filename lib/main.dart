@@ -111,6 +111,43 @@ Future<void> main() async {
                 googleAccountDeletionReauthEvent) &&
             (authState.event == AuthChangeEvent.signedIn ||
                 authState.event == AuthChangeEvent.signedOut);
+        final googleRegistrationMatchedExistingAccount =
+            authState.event == AuthChangeEvent.signedIn &&
+            SupabaseAuthService.googleAuthMode == 'registration' &&
+            SupabaseAuthService.sessionUsesGoogleProvider(authState.session);
+        if (googleRegistrationMatchedExistingAccount) {
+          SupabaseAuthService.clearGoogleAuthMode();
+          try {
+            await SupabaseAuthService.signOut();
+            appNavigatorKey.currentState?.pushNamedAndRemoveUntil(
+              '/login',
+              (_) => false,
+            );
+            final context = appNavigatorKey.currentContext;
+            if (context != null && context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text(
+                    'This Google account is already registered. Please log in instead.',
+                  ),
+                ),
+              );
+            }
+          } catch (error, stackTrace) {
+            FlutterError.reportError(
+              FlutterErrorDetails(
+                exception: error,
+                stack: stackTrace,
+                library: 'Google registration account check',
+              ),
+            );
+          }
+          return;
+        }
+        if (authState.event == AuthChangeEvent.signedIn &&
+            SupabaseAuthService.sessionUsesGoogleProvider(authState.session)) {
+          SupabaseAuthService.clearGoogleAuthMode();
+        }
         if (authState.event == AuthChangeEvent.passwordRecovery) {
           SupabaseAuthService.recordPasswordRecoverySession(authState.session);
         } else if (authState.event == AuthChangeEvent.signedIn ||
@@ -190,7 +227,22 @@ Future<void> main() async {
             );
           }
         }
-
+        if (authState.event == AuthChangeEvent.initialSession ||
+            authState.event == AuthChangeEvent.signedIn ||
+            authState.event == AuthChangeEvent.signedOut) {
+          try {
+            await PlantNotificationService.instance
+                .refreshUnreadNotificationState();
+          } catch (error, stackTrace) {
+            FlutterError.reportError(
+              FlutterErrorDetails(
+                exception: error,
+                stack: stackTrace,
+                library: 'unread notification state',
+              ),
+            );
+          }
+        }
         try {
           await PlanEntitlementStore.instance.refreshFromServer();
         } catch (error, stackTrace) {
@@ -232,14 +284,15 @@ Future<void> main() async {
           (_) => false,
         );
       },
-      onAuthLinkError: () {
+      onAuthLinkError: (message) {
+        appNavigatorKey.currentState?.pushNamedAndRemoveUntil(
+          '/login',
+          (_) => false,
+        );
         final context = appNavigatorKey.currentContext;
         if (context == null) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Google sign-in did not complete. Please try again.'),
-          ),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(message)));
       },
     );
   }

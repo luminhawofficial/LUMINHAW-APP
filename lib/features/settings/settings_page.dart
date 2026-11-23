@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:luminhaw/core/constants/app_colors.dart';
 import 'package:luminhaw/core/services/app_version_service.dart';
@@ -11,7 +9,6 @@ import 'package:luminhaw/core/services/premium_payment_service.dart';
 import 'package:luminhaw/core/services/supabase_backend.dart';
 import 'package:luminhaw/core/widgets/app_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -40,59 +37,18 @@ class _NotificationsPageState extends State<NotificationsPage>
   Object? _paymentError;
   bool _isLoading = true;
   bool _careRemindersEnabled = false;
-  RealtimeChannel? _premiumNotificationChannel;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _subscribeToPremiumNotifications();
     _loadNotifications();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    final channel = _premiumNotificationChannel;
-    if (channel != null) {
-      unawaited(_removePremiumNotificationChannel(channel));
-    }
     super.dispose();
-  }
-
-  void _subscribeToPremiumNotifications() {
-    final userId = SupabaseAuthService.currentUser?.id;
-    if (userId == null || !SupabaseBackend.isInitialized) return;
-    _premiumNotificationChannel = PlantNotificationService.instance
-        .watchPremiumNotifications(
-          userId: userId,
-          onInsert: () => unawaited(_loadPremiumNotifications()),
-        );
-  }
-
-  Future<void> _removePremiumNotificationChannel(
-    RealtimeChannel channel,
-  ) async {
-    try {
-      await SupabaseBackend.client.removeChannel(channel);
-    } catch (error) {
-      debugPrint('Notification realtime cleanup failed: $error');
-    }
-  }
-
-  Future<void> _loadPremiumNotifications() async {
-    try {
-      final notifications = await PlantNotificationService.instance
-          .loadPremiumNotifications();
-      if (!mounted) return;
-      setState(() {
-        _premiumNotifications = notifications;
-        _premiumNotificationError = null;
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() => _premiumNotificationError = error);
-    }
   }
 
   @override
@@ -160,6 +116,18 @@ class _NotificationsPageState extends State<NotificationsPage>
           .loadPremiumNotifications();
     } catch (error) {
       _premiumNotificationError = error;
+    }
+    if (_announcementError == null && _premiumNotificationError == null) {
+      try {
+        await PlantNotificationService.instance.markNotificationsRead(
+          announcements: _announcements,
+          premiumNotifications: _premiumNotifications,
+        );
+      } catch (error) {
+        _announcementError = StateError(
+          'Unread notification status could not be saved: $error',
+        );
+      }
     }
     final user = SupabaseAuthService.currentUser;
     if (user == null || user.emailConfirmedAt == null) {

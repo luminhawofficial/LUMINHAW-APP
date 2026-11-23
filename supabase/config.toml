@@ -18,12 +18,12 @@ port = 55327
 port = 55324
 
 [auth]
-site_url = "https://luminhawofficial.github.io/Administrator/"
+site_url = "https://luminhawofficial.github.io/LUMINHAW-APP/"
 additional_redirect_urls = [
-  "https://luminhawofficial.github.io/Administrator/",
-  "https://luminhawofficial.github.io/Administrator/**",
   "https://luminhawofficial.github.io/LUMINHAW-APP/",
   "https://luminhawofficial.github.io/LUMINHAW-APP/**",
+  "https://luminhawofficial.github.io/Administrator/",
+  "https://luminhawofficial.github.io/Administrator/**",
   "luminhaw://*",
   "luminhaw://auth/callback",
   "com.luminhaw.plantcare://auth-callback",
@@ -42,4 +42,7 @@ content_path = "./supabase/templates/recovery.html"
 verify_jwt = false
 
 [functions.admin-api]
+verify_jwt = true
+
+[functions.reconcile-google-account]
 verify_jwt = true

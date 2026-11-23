@@ -111,6 +111,13 @@ Future<void> confirmAndDeleteAccount(BuildContext context) async {
     '/account-deletion-status',
     (_) => false,
   );
+  ScaffoldMessenger.of(context).showSnackBar(
+    const SnackBar(
+      content: Text(
+        'Your account deletion request has been submitted successfully. Our team will review your request.',
+      ),
+    ),
+  );
 }
 
 class _DeleteAccountReauthenticationDialog extends StatefulWidget {

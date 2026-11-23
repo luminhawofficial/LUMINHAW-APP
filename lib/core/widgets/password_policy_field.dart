@@ -80,7 +80,7 @@ class _PasswordPolicyFieldState extends State<PasswordPolicyField> {
                   isMet: PasswordPolicy.hasNumber(widget.controller.text),
                 ),
                 _Requirement(
-                  label: 'One special symbol',
+                  label: 'One special character (!@#\$%^&*)',
                   isMet: PasswordPolicy.hasSpecialCharacter(
                     widget.controller.text,
                   ),

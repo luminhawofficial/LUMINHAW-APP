@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:luminhaw/core/constants/app_colors.dart';
 import 'package:luminhaw/core/services/plan_entitlement_store.dart';
+import 'package:luminhaw/core/services/plant_notification_service.dart';
 
 class AppHeader extends StatelessWidget {
   const AppHeader({
@@ -54,12 +55,41 @@ class AppHeader extends StatelessWidget {
             ),
             const Spacer(),
             if (showNotifications)
-              IconButton(
-                tooltip: 'Notifications',
-                onPressed: () => Navigator.pushNamed(context, '/notifications'),
-                icon: Icon(Icons.notifications_none, color: foreground),
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+              ValueListenableBuilder<bool>(
+                valueListenable:
+                    PlantNotificationService.instance.hasUnreadNotifications,
+                builder: (context, hasUnread, _) => IconButton(
+                  tooltip: hasUnread
+                      ? 'Notifications (unread)'
+                      : 'Notifications',
+                  onPressed: () =>
+                      Navigator.pushNamed(context, '/notifications'),
+                  icon: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Icon(Icons.notifications_none, color: foreground),
+                      if (hasUnread)
+                        Positioned(
+                          key: const ValueKey('unread-notification-indicator'),
+                          top: -1,
+                          right: -1,
+                          child: Container(
+                            width: 9,
+                            height: 9,
+                            decoration: const BoxDecoration(
+                              color: Colors.red,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 36,
+                    minHeight: 36,
+                  ),
+                ),
               ),
             const SizedBox(width: 4),
             trailing ?? const SizedBox.shrink(),
@@ -123,6 +153,7 @@ class ScreenBody extends StatelessWidget {
     this.trailing,
     this.dark = false,
     this.showPlan = true,
+    this.showNotifications = true,
     this.backgroundColor,
   });
 
@@ -133,6 +164,7 @@ class ScreenBody extends StatelessWidget {
   final Widget? trailing;
   final bool dark;
   final bool showPlan;
+  final bool showNotifications;
   final Color? backgroundColor;
 
   @override
@@ -148,6 +180,7 @@ class ScreenBody extends StatelessWidget {
               trailing: trailing,
               dark: dark,
               showPlan: showPlan,
+              showNotifications: showNotifications,
             ),
             Expanded(
               child: SingleChildScrollView(

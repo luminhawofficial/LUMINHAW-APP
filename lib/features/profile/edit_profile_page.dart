@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:typed_data';
+import 'package:flutter/services.dart';
 
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, kIsWeb, mapEquals;
@@ -13,7 +13,6 @@ import 'package:luminhaw/core/services/profile_photo_service.dart';
 import 'package:luminhaw/core/services/profile_settings_service.dart';
 import 'package:luminhaw/core/services/supabase_backend.dart';
 import 'package:luminhaw/core/widgets/app_ui.dart';
-import 'package:luminhaw/features/profile/profile_account_actions.dart';
 import 'package:luminhaw/features/profile/profile_avatar.dart';
 
 class EditProfilePage extends StatefulWidget {
@@ -145,11 +144,13 @@ class _EditProfilePageState extends State<EditProfilePage> {
 
   Future<void> _pickDateOfBirth() async {
     final now = DateTime.now();
+    final yesterday = DateTime(now.year, now.month, now.day)
+        .subtract(const Duration(days: 1));
     final selected = await showDatePicker(
       context: context,
       initialDate: _dateOfBirth ?? DateTime(now.year - 18, now.month, now.day),
       firstDate: DateTime(1900),
-      lastDate: DateTime(now.year, now.month, now.day),
+      lastDate: yesterday,
       helpText: 'Select your date of birth',
       builder: (context, child) => Theme(
         data: Theme.of(context).copyWith(
@@ -228,13 +229,20 @@ class _EditProfilePageState extends State<EditProfilePage> {
   Future<void> _pickAndCropPhoto(ImageSource source) async {
     setState(() => _isPickingPhoto = true);
     try {
+      final useAndroidPickerResize =
+          !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
       final photo = await _picker.pickImage(
         source: source,
-        imageQuality: 90,
-        maxWidth: 1600,
-        maxHeight: 1600,
+        imageQuality: useAndroidPickerResize ? 85 : 90,
+        maxWidth: useAndroidPickerResize ? 600 : 1600,
+        maxHeight: useAndroidPickerResize ? 600 : 1600,
       );
       if (photo == null || !mounted) return;
+
+      if (useAndroidPickerResize) {
+        _stageProfilePhoto(await photo.readAsBytes());
+        return;
+      }
 
       final cropped = await _cropper.cropImage(
         sourcePath: photo.path,
@@ -276,20 +284,25 @@ class _EditProfilePageState extends State<EditProfilePage> {
       if (cropped == null || !mounted) return;
 
       final bytes = await cropped.readAsBytes();
-      if (bytes.isEmpty ||
-          bytes.length >= ProfilePhotoService.maximumPhotoBytes) {
-        _showMessage('Choose a cropped photo smaller than 1 MB.');
-        return;
-      }
-      setState(() {
-        _pendingPhotoBytes = bytes;
-        _removePhoto = false;
-      });
+      _stageProfilePhoto(bytes);
     } catch (error) {
       if (mounted) _showMessage('Could not select or crop the photo: $error');
     } finally {
       if (mounted) setState(() => _isPickingPhoto = false);
     }
+  }
+
+  void _stageProfilePhoto(Uint8List bytes) {
+    if (!mounted) return;
+    if (bytes.isEmpty ||
+        bytes.length >= ProfilePhotoService.maximumPhotoBytes) {
+      _showMessage('Choose a photo smaller than 1 MB.');
+      return;
+    }
+    setState(() {
+      _pendingPhotoBytes = bytes;
+      _removePhoto = false;
+    });
   }
 
   Future<void> _saveProfile() async {
@@ -385,12 +398,11 @@ class _EditProfilePageState extends State<EditProfilePage> {
       ProfileDetails.usernameError(value ?? '') ?? _usernameConflict;
 
   String? _validateDateOfBirth(DateTime? value) {
-    if (value == null) return 'Date of birth is required.';
-    final today = DateTime.now();
-    if (value.isAfter(DateTime(today.year, today.month, today.day))) {
-      return 'Date of birth cannot be in the future.';
-    }
-    return null;
+    return ProfileDetails.birthDateError(value);
+  }
+
+  static String? validatePhilippinePhone(String? value) {
+    return ProfileDetails.phoneNumberError(value);
   }
 
   @override
@@ -596,6 +608,12 @@ class _EditProfilePageState extends State<EditProfilePage> {
                   label: 'Phone Number',
                   optional: true,
                   keyboardType: TextInputType.phone,
+                  maxLength: 11,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(11),
+                  ],
+                  validator: validatePhilippinePhone,
                 ),
                 const SizedBox(height: 13),
                 _textField(
@@ -861,21 +879,6 @@ class _EditProfilePageState extends State<EditProfilePage> {
               ? null
               : () => Navigator.pushNamed(context, '/privacy'),
         ),
-        const Divider(height: 8),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.delete_outline, color: Color(0xFF9D3A36)),
-          title: const Text(
-            'Delete Account',
-            style: TextStyle(
-              color: Color(0xFF9D3A36),
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          subtitle: const Text('Permanently remove your account and data'),
-          onTap: _isSaving ? null : () => confirmAndDeleteAccount(context),
-        ),
       ],
     ),
   );
@@ -976,6 +979,7 @@ class _EditProfilePageState extends State<EditProfilePage> {
     int maxLines = 1,
     String? Function(String?)? validator,
     ValueChanged<String>? onChanged,
+    List<TextInputFormatter>? inputFormatters,
   }) => TextFormField(
     controller: controller,
     enabled: !_isSaving,
@@ -984,6 +988,7 @@ class _EditProfilePageState extends State<EditProfilePage> {
     maxLength: maxLength,
     maxLines: maxLines,
     validator: validator,
+    inputFormatters: inputFormatters,
     onChanged: onChanged,
     decoration: _inputDecoration(label, required: required, optional: optional)
         .copyWith(

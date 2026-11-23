@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:luminhaw/core/services/supabase_backend.dart';
 import 'package:luminhaw/features/authentication/auth_screens.dart';
 
 void main() {
@@ -46,6 +47,40 @@ void main() {
         'SMTP delivery to person@example.com failed',
       ),
       isNot(contains('person@example.com')),
+    );
+  });
+
+  test('shows the required message for an unregistered Google login', () {
+    expect(
+      SupabaseAuthService.googleAuthFailureMessage(
+        'This Google account is not registered in LUMINHAW. Please create an account first.',
+      ),
+      'This Google account is not registered in LUMINHAW. Please create an account first.',
+    );
+  });
+
+  test('maps Google OAuth failures to understandable messages', () {
+    expect(
+      SupabaseAuthService.googleAuthFailureMessage('access_denied'),
+      'Google sign-in was cancelled.',
+    );
+    expect(
+      SupabaseAuthService.googleAuthFailureMessage('SocketException: timeout'),
+      'Could not connect to Google. Check your internet connection and try again.',
+    );
+    expect(
+      SupabaseAuthService.googleAuthFailureMessage('invalid OAuth state'),
+      'Google sign-in could not be verified. Please try again.',
+    );
+  });
+
+  test('does not present Google registration as login rejection', () {
+    expect(
+      SupabaseAuthService.googleAuthFailureMessage(
+        'This Google account is not registered in LUMINHAW. Please create an account first.',
+        isRegistration: true,
+      ),
+      'Google sign-up is unavailable. Please create an account with your email and password.',
     );
   });
 }

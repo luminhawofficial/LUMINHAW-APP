@@ -6,7 +6,7 @@ class PasswordPolicy {
   static bool hasLowercase(String value) => RegExp(r'[a-z]').hasMatch(value);
   static bool hasNumber(String value) => RegExp(r'[0-9]').hasMatch(value);
   static bool hasSpecialCharacter(String value) =>
-      RegExp(r'[^A-Za-z0-9\s]').hasMatch(value);
+      RegExp(r'[!@#\$%^&*]').hasMatch(value);
 
   static bool isValid(String value) =>
       hasMinimumLength(value) &&
@@ -22,7 +22,7 @@ class PasswordPolicy {
     if (!hasLowercase(password)) return 'Add at least one lowercase letter';
     if (!hasNumber(password)) return 'Add at least one number';
     if (!hasSpecialCharacter(password)) {
-      return 'Add at least one special symbol';
+      return 'Add at least one special character (!@#\$%^&*)';
     }
     return null;
   }

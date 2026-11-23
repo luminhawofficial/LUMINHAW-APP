@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
@@ -95,10 +97,142 @@ class PlantNotificationService {
   static const careRemindersPreferenceKey = 'care_reminders_enabled';
   static const _reminderPayloadPrefix = 'care-reminder:';
   static const _dismissedAnnouncementPrefix = 'dismissed_announcements_';
+  static const _readAnnouncementsPrefix = 'read_announcements_';
+  static const _readPremiumNotificationsPrefix = 'read_premium_notifications_';
 
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
+  final ValueNotifier<bool> hasUnreadNotifications = ValueNotifier(false);
   Future<void>? _initialization;
+  String? _unreadSubscriptionUserId;
+  RealtimeChannel? _unreadSubscription;
+
+  Future<void> refreshUnreadNotificationState() async {
+    final userId = SupabaseAuthService.currentUser?.id ?? 'anonymous';
+    _ensureUnreadSubscription(userId: SupabaseAuthService.currentUser?.id);
+
+    final preferences = await SharedPreferences.getInstance();
+    final announcementsReadAt = DateTime.tryParse(
+      preferences.getString('$_readAnnouncementsPrefix$userId') ?? '',
+    );
+    final premiumNotificationsReadAt = DateTime.tryParse(
+      preferences.getString('$_readPremiumNotificationsPrefix$userId') ?? '',
+    );
+    final results = await Future.wait([
+      loadAnnouncements(),
+      loadPremiumNotifications(),
+    ]);
+    final announcements = results[0] as List<SystemAnnouncement>;
+    final premiumNotifications =
+        results[1] as List<PremiumActivationNotification>;
+    hasUnreadNotifications.value =
+        announcements.any(
+          (item) =>
+              announcementsReadAt == null ||
+              item.publishedAt.isAfter(announcementsReadAt),
+        ) ||
+        premiumNotifications.any(
+          (item) =>
+              premiumNotificationsReadAt == null ||
+              item.createdAt.isAfter(premiumNotificationsReadAt),
+        );
+  }
+
+  Future<void> markNotificationsRead({
+    required List<SystemAnnouncement> announcements,
+    required List<PremiumActivationNotification> premiumNotifications,
+  }) async {
+    final userId = SupabaseAuthService.currentUser?.id ?? 'anonymous';
+    final preferences = await SharedPreferences.getInstance();
+    if (announcements.isNotEmpty) {
+      final latest = announcements
+          .map((item) => item.publishedAt.toUtc())
+          .reduce((first, next) => first.isAfter(next) ? first : next);
+      if (!await preferences.setString(
+        '$_readAnnouncementsPrefix$userId',
+        latest.toIso8601String(),
+      )) {
+        throw StateError('Announcement read status could not be saved.');
+      }
+    }
+    if (premiumNotifications.isNotEmpty) {
+      final latest = premiumNotifications
+          .map((item) => item.createdAt.toUtc())
+          .reduce((first, next) => first.isAfter(next) ? first : next);
+      if (!await preferences.setString(
+        '$_readPremiumNotificationsPrefix$userId',
+        latest.toIso8601String(),
+      )) {
+        throw StateError('Notification read status could not be saved.');
+      }
+    }
+    hasUnreadNotifications.value = false;
+  }
+
+  void _ensureUnreadSubscription({required String? userId}) {
+    if (!SupabaseBackend.isInitialized) return;
+    if (userId == null) {
+      _stopUnreadSubscription();
+      return;
+    }
+    if (_unreadSubscriptionUserId == userId && _unreadSubscription != null) {
+      return;
+    }
+    _stopUnreadSubscription();
+    _unreadSubscriptionUserId = userId;
+    _unreadSubscription = SupabaseBackend.client
+        .channel('unread-notifications-$userId')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.insert,
+          schema: 'public',
+          table: 'user_notifications',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'user_id',
+            value: userId,
+          ),
+          callback: (_) {
+            unawaited(
+              refreshUnreadNotificationState().catchError((
+                Object error,
+                StackTrace stackTrace,
+              ) {
+                FlutterError.reportError(
+                  FlutterErrorDetails(
+                    exception: error,
+                    stack: stackTrace,
+                    library: 'unread notification refresh',
+                  ),
+                );
+              }),
+            );
+          },
+        )
+        .subscribe();
+  }
+
+  void _stopUnreadSubscription() {
+    final channel = _unreadSubscription;
+    _unreadSubscription = null;
+    _unreadSubscriptionUserId = null;
+    if (channel != null && SupabaseBackend.isInitialized) {
+      unawaited(_removeUnreadSubscription(channel));
+    }
+  }
+
+  Future<void> _removeUnreadSubscription(RealtimeChannel channel) async {
+    try {
+      await SupabaseBackend.client.removeChannel(channel);
+    } catch (error, stackTrace) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stackTrace,
+          library: 'notification realtime cleanup',
+        ),
+      );
+    }
+  }
 
   Future<void> initialize() async {
     final existing = _initialization;
@@ -285,29 +419,6 @@ class PlantNotificationService {
           ),
         )
         .toList(growable: false);
-  }
-
-  RealtimeChannel watchPremiumNotifications({
-    required String userId,
-    required VoidCallback onInsert,
-  }) {
-    if (!SupabaseBackend.isInitialized) {
-      throw StateError(SupabaseBackend.configurationMessage);
-    }
-    return SupabaseBackend.client
-        .channel('premium-notifications-$userId')
-        .onPostgresChanges(
-          event: PostgresChangeEvent.insert,
-          schema: 'public',
-          table: 'user_notifications',
-          filter: PostgresChangeFilter(
-            type: PostgresChangeFilterType.eq,
-            column: 'user_id',
-            value: userId,
-          ),
-          callback: (_) => onInsert(),
-        )
-        .subscribe();
   }
 
   Future<void> dismissAnnouncement(String announcementId) async {

@@ -38,4 +38,36 @@ void main() {
       expect(row['bio'], isNull);
     },
   );
+
+  test('rejects today and future birthdates', () {
+    final now = DateTime(2026, 11, 23);
+    expect(
+      ProfileDetails.birthDateError(DateTime(2026, 11, 23), now: now),
+      contains('earlier than'),
+    );
+    expect(
+      ProfileDetails.birthDateError(DateTime(2026, 11, 24), now: now),
+      contains('earlier than'),
+    );
+    expect(
+      ProfileDetails.birthDateError(DateTime(2026, 11, 22), now: now),
+      isNull,
+    );
+  });
+
+  test('validates Philippine mobile numbers exactly', () {
+    expect(ProfileDetails.phoneNumberError('09171234567'), isNull);
+    expect(
+      ProfileDetails.phoneNumberError('091712345678'),
+      contains('11-digit'),
+    );
+    expect(
+      ProfileDetails.phoneNumberError('08171234567'),
+      contains('starting with 09'),
+    );
+    expect(
+      ProfileDetails.phoneNumberError('0917ABC4567'),
+      contains('11-digit'),
+    );
+  });
 }

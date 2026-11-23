@@ -17,7 +17,11 @@ void main() {
     );
     expect(
       SupabaseBackend.passwordResetRedirectUri,
-      'https://luminhawofficial.github.io/Administrator/',
+      'com.luminhaw.plantcare://auth/reset-password',
+    );
+    expect(
+      SupabaseBackend.webPasswordResetRedirectUri,
+      'https://luminhawofficial.github.io/LUMINHAW-APP/?flow=password-reset',
     );
     expect(
       SupabaseBackend.googleOAuthRedirectUri,

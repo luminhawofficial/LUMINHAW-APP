@@ -139,18 +139,18 @@ class _LibraryPageState extends State<LibraryPage> {
                   fontWeight: FontWeight.w700,
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 9),
               TextField(
                 key: const ValueKey('plant-catalog-search'),
                 controller: _search,
                 onChanged: _onSearchChanged,
                 decoration: InputDecoration(
-                  hintText: 'Search English, scientific, Tagalog, or Cebuano',
+                  hintText: 'Search...',
                   prefixIcon: const Icon(Icons.search),
                   filled: true,
                   fillColor: Colors.white,
                   border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(18),
+                    borderRadius: BorderRadius.circular(10),
                     borderSide: BorderSide.none,
                   ),
                 ),
@@ -163,7 +163,7 @@ class _LibraryPageState extends State<LibraryPage> {
                 )
               else if (catalogPlants == null)
                 const SetupNotice(
-                  message: 'Search by English/common, scientific, Tagalog, or Cebuano name.',
+                  message: 'Search by Scientific, English, Tagalog, or Cebuano name.',
                 )
               else
                 SetupNotice(
@@ -555,6 +555,24 @@ class _PlantDetailPageState extends State<PlantDetailPage> {
             (left, right) =>
                 _fieldLabel(left.key).compareTo(_fieldLabel(right.key)),
           );
+    final enrichmentSources =
+        (_enrichment?.sources ?? const <String, String>{}).entries
+            .where((entry) => entry.value.trim().isNotEmpty)
+            .toList()
+          ..sort(
+            (left, right) =>
+                _fieldLabel(left.key).compareTo(_fieldLabel(right.key)),
+          );
+    final hasImageSources =
+        plant.imageUrl != null &&
+        (plant.imageAttribution != null ||
+            plant.imageLicense != null ||
+            plant.imageReferenceUrl != null);
+    final hasSourcesAndReferences =
+        plant.source != null ||
+        enrichmentSources.isNotEmpty ||
+        referenceEntries.isNotEmpty ||
+        hasImageSources;
     final hasAdditionalBotanicalDetails =
         informationFields.keys.any((key) => key != 'scientificName') ||
         description != null ||
@@ -622,73 +640,6 @@ class _PlantDetailPageState extends State<PlantDetailPage> {
                     '$_savedDetailsError',
               ),
             ),
-          if (plant.imageUrl != null &&
-              (plant.imageAttribution != null ||
-                  plant.imageLicense != null ||
-                  plant.imageReferenceUrl != null)) ...[
-            const SizedBox(height: 8),
-            if (plant.imageAttribution != null)
-              SelectableText(
-                'Photo credit: ${plant.imageAttribution} (cropped to fit)',
-                style: const TextStyle(color: AppColors.muted, fontSize: 11),
-              ),
-            if (plant.imageLicense != null)
-              SelectableText(
-                'License: ${plant.imageLicense}'
-                '${plant.imageLicenseUrl == null ? '' : ' (${plant.imageLicenseUrl})'}',
-                style: const TextStyle(color: AppColors.muted, fontSize: 11),
-              ),
-            if (plant.imageReferenceUrl != null)
-              SelectableText(
-                'Photo source: ${plant.imageReferenceUrl}',
-                style: const TextStyle(color: AppColors.muted, fontSize: 11),
-              ),
-          ],
-          if (referenceEntries.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            AppCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Sources & references',
-                    style: TextStyle(
-                      color: AppColors.green,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 17,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  const Text(
-                    'References entered for this plant’s information.',
-                    style: TextStyle(color: AppColors.muted, fontSize: 12),
-                  ),
-                  for (final entry in referenceEntries) ...[
-                    const SizedBox(height: 10),
-                    Text(
-                      _fieldLabel(entry.key),
-                      style: const TextStyle(
-                        color: AppColors.dark,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    for (final source in entry.value)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 3),
-                        child: SelectableText(
-                          source,
-                          style: const TextStyle(
-                            color: AppColors.muted,
-                            fontSize: 12,
-                            height: 1.35,
-                          ),
-                        ),
-                      ),
-                  ],
-                ],
-              ),
-            ),
-          ],
           const SizedBox(height: 16),
           AppCard(
             child: Column(
@@ -703,7 +654,7 @@ class _PlantDetailPageState extends State<PlantDetailPage> {
                   ),
                 ),
                 for (final entry in informationFields.entries)
-                  _EnrichmentField(entry: entry, enrichment: _enrichment),
+                  _EnrichmentField(entry: entry),
                 if (plant.plantingDate != null) ...[
                   const SizedBox(height: 5),
                   Text('Planting date: ${plant.plantingDate}'),
@@ -773,7 +724,7 @@ class _PlantDetailPageState extends State<PlantDetailPage> {
                 const SizedBox(height: 6),
                 if (basicCareFields.isNotEmpty) ...[
                   for (final entry in basicCareFields)
-                    _EnrichmentField(entry: entry, enrichment: _enrichment!),
+                    _EnrichmentField(entry: entry),
                 ] else if (hasCatalogCare)
                   Text(
                     plant.water,
@@ -858,7 +809,7 @@ class _PlantDetailPageState extends State<PlantDetailPage> {
                         ),
                       ),
                     for (final entry in additionalFields)
-                      _EnrichmentField(entry: entry, enrichment: _enrichment!),
+                      _EnrichmentField(entry: entry),
                     if (_enrichment!.unavailableFields.isNotEmpty)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8),
@@ -885,6 +836,125 @@ class _PlantDetailPageState extends State<PlantDetailPage> {
               ),
             ),
           ),
+          if (hasSourcesAndReferences) ...[
+            const SizedBox(height: 12),
+            AppCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Sources & references',
+                    style: TextStyle(
+                      color: AppColors.green,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 17,
+                    ),
+                  ),
+                  if (plant.source != null) ...[
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Plant record source',
+                      style: TextStyle(
+                        color: AppColors.dark,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    SelectableText(
+                      plant.source!,
+                      style: const TextStyle(
+                        color: AppColors.muted,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                  for (final entry in enrichmentSources) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      'Source for ${_fieldLabel(entry.key)}',
+                      style: const TextStyle(
+                        color: AppColors.dark,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    SelectableText(
+                      _enrichment!.aiGeneratedFields.contains(entry.key)
+                          ? 'AI-generated estimate · ${entry.value}'
+                          : entry.value,
+                      style: const TextStyle(
+                        color: AppColors.muted,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                  if (hasImageSources) ...[
+                    if (plant.imageAttribution != null) ...[
+                      const SizedBox(height: 10),
+                      SelectableText(
+                        'Photo credit: ${plant.imageAttribution} (cropped to fit)',
+                        style: const TextStyle(
+                          color: AppColors.muted,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
+                    if (plant.imageLicense != null) ...[
+                      const SizedBox(height: 6),
+                      SelectableText(
+                        'License: ${plant.imageLicense}'
+                        '${plant.imageLicenseUrl == null ? '' : ' (${plant.imageLicenseUrl})'}',
+                        style: const TextStyle(
+                          color: AppColors.muted,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
+                    if (plant.imageReferenceUrl != null) ...[
+                      const SizedBox(height: 6),
+                      SelectableText(
+                        'Photo source: ${plant.imageReferenceUrl}',
+                        style: const TextStyle(
+                          color: AppColors.muted,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
+                  ],
+                  if (referenceEntries.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Entered references',
+                      style: TextStyle(
+                        color: AppColors.dark,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    for (final entry in referenceEntries) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        _fieldLabel(entry.key),
+                        style: const TextStyle(
+                          color: AppColors.dark,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      for (final source in entry.value)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 3),
+                          child: SelectableText(
+                            source,
+                            style: const TextStyle(
+                              color: AppColors.muted,
+                              fontSize: 12,
+                              height: 1.35,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ],
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 14),
         ],
       ),
@@ -967,10 +1037,9 @@ String _enrichmentErrorMessage(Object error) {
 }
 
 class _EnrichmentField extends StatelessWidget {
-  const _EnrichmentField({required this.entry, this.enrichment});
+  const _EnrichmentField({required this.entry});
 
   final MapEntry<String, String> entry;
-  final PlantEnrichment? enrichment;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -990,14 +1059,6 @@ class _EnrichmentField extends StatelessWidget {
           entry.value,
           style: const TextStyle(color: AppColors.muted, height: 1.4),
         ),
-        if (enrichment case final current?)
-          if (current.sources[entry.key] case final source?)
-            Text(
-              current.aiGeneratedFields.contains(entry.key)
-                  ? 'AI-generated estimate · $source'
-                  : 'Source: $source',
-              style: const TextStyle(color: AppColors.muted, fontSize: 10),
-            ),
       ],
     ),
   );

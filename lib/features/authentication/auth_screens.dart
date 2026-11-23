@@ -55,9 +55,6 @@ class _LoginPageState extends State<LoginPage> {
       if (response.session == null) {
         throw StateError('Your account does not have an active session.');
       }
-      if (mounted) {
-        Navigator.pushNamedAndRemoveUntil(context, '/home', (_) => false);
-      }
     } on AuthException catch (error) {
       if (_isEmailUnconfirmed(error.message)) {
         _showVerificationPage(_email.text.trim());
@@ -83,18 +80,17 @@ class _LoginPageState extends State<LoginPage> {
 
     setState(() => _isSubmitting = true);
     try {
-      final launched = await SupabaseAuthService.signInWithGoogle();
+      final launched = await SupabaseAuthService.signInWithGoogle(
+        mode: 'login',
+      );
       if (!launched) {
         _showMessage('Could not open Google sign-in. Try again.');
       }
     } on AuthException catch (error) {
-      _showMessage(_sanitizeAuthError(error.message));
+      _showMessage(SupabaseAuthService.googleAuthFailureMessage(error.message));
     } catch (error) {
-      final message = _sanitizeAuthError(error.toString());
       _showMessage(
-        message.isEmpty
-            ? 'Could not start Google sign-in.'
-            : 'Could not start Google sign-in: $message',
+        SupabaseAuthService.googleAuthFailureMessage(error.toString()),
       );
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
@@ -309,7 +305,6 @@ class _SignUpPageState extends State<SignUpPage> {
       if (response.session == null) {
         throw StateError('Your account does not have an active session.');
       }
-      Navigator.pushNamedAndRemoveUntil(context, '/home', (_) => false);
     } on AuthException catch (error) {
       _showMessage(signUpFailureMessage(error.message));
     } catch (error) {
@@ -339,18 +334,25 @@ class _SignUpPageState extends State<SignUpPage> {
 
     setState(() => _isSubmitting = true);
     try {
-      final launched = await SupabaseAuthService.signInWithGoogle();
+      final launched = await SupabaseAuthService.signInWithGoogle(
+        mode: 'registration',
+      );
       if (!launched) {
         _showMessage('Could not open Google sign-in. Try again.');
       }
     } on AuthException catch (error) {
-      _showMessage(_sanitizeAuthError(error.message));
-    } catch (error) {
-      final message = _sanitizeAuthError(error.toString());
       _showMessage(
-        message.isEmpty
-            ? 'Could not start Google sign-in.'
-            : 'Could not start Google sign-in: $message',
+        SupabaseAuthService.googleAuthFailureMessage(
+          error.message,
+          isRegistration: true,
+        ),
+      );
+    } catch (error) {
+      _showMessage(
+        SupabaseAuthService.googleAuthFailureMessage(
+          error.toString(),
+          isRegistration: true,
+        ),
       );
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
@@ -946,6 +948,8 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
       title: 'Reset password',
       subtitle: 'We will send a reset link to your email.',
       back: true,
+      showNotifications: false,
+      showPlan: false,
       child: Column(
         children: [
           Form(
@@ -1033,7 +1037,7 @@ class _UpdatePasswordPageState extends State<UpdatePasswordPage> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Your password has been successfully updated!'),
+          content: Text('Your password has been successfully changed.'),
         ),
       );
       await SupabaseAuthService.signOut();

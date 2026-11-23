@@ -35,21 +35,26 @@ class SupabaseBackend {
   static bool _authClientReadyForLinks = false;
   static final List<Uri> _queuedAuthLinks = [];
   static VoidCallback? _onPasswordResetLinkError;
-  static VoidCallback? _onAuthLinkError;
+  static void Function(String message)? _onAuthLinkError;
 
   static const authWebsiteRedirectUri =
-      'https://luminhawofficial.github.io/Administrator/';
+      'https://luminhawofficial.github.io/LUMINHAW-APP/';
   static const flutterWebOAuthRedirectUri =
       'https://luminhawofficial.github.io/LUMINHAW-APP/';
+  static const webPasswordResetRedirectUri =
+      'https://luminhawofficial.github.io/LUMINHAW-APP/?flow=password-reset';
   static const androidOAuthRedirectUri =
       'com.luminhaw.plantcare://auth-callback';
   static const androidPasswordResetCompleteUri =
       'com.luminhaw.plantcare://auth-callback?password_reset=complete';
   static const androidPasswordResetRedirectUri =
       'com.luminhaw.plantcare://auth/reset-password';
-  static String get passwordResetRedirectUri => authWebsiteRedirectUri;
   static String get googleOAuthRedirectUri =>
       kIsWeb ? flutterWebOAuthRedirectUri : androidOAuthRedirectUri;
+  static String get signUpRedirectUri =>
+      kIsWeb ? flutterWebOAuthRedirectUri : androidOAuthRedirectUri;
+  static String get passwordResetRedirectUri =>
+      kIsWeb ? webPasswordResetRedirectUri : androidPasswordResetRedirectUri;
 
   static String get _publicKey {
     if (_publishableKey.trim().isNotEmpty) return _publishableKey.trim();
@@ -62,7 +67,6 @@ class SupabaseBackend {
   static bool get isInitialized => _initialized;
   static Object? get initializationError => _initializationError;
   static Object? get sessionRestorationError => _sessionRestorationError;
-  static String get _authRedirectUri => authWebsiteRedirectUri;
 
   static bool get hasPendingPasswordResetCallback =>
       _passwordResetCallbackPending;
@@ -102,7 +106,7 @@ class SupabaseBackend {
 
   static Future<void> processPendingAuthLinks({
     required VoidCallback onPasswordResetError,
-    required VoidCallback onAuthLinkError,
+    required void Function(String message) onAuthLinkError,
   }) async {
     if (!_initialized) return;
     _authClientReadyForLinks = true;
@@ -151,12 +155,19 @@ class SupabaseBackend {
     final isPasswordReset = isPasswordResetCallback(uri);
     try {
       await client.auth.getSessionFromUrl(uri);
-    } catch (_, stackTrace) {
+    } catch (error, stackTrace) {
       if (isPasswordReset) {
         consumePendingPasswordResetCallback();
         onPasswordResetError?.call();
       } else {
-        _onAuthLinkError?.call();
+        _onAuthLinkError?.call(
+          SupabaseAuthService.googleAuthFailureMessage(
+            _authCallbackErrorText(uri, error),
+            isRegistration:
+                SupabaseAuthService.googleAuthMode == 'registration',
+          ),
+        );
+        SupabaseAuthService.clearGoogleAuthMode();
       }
       FlutterError.reportError(
         FlutterErrorDetails(
@@ -167,6 +178,25 @@ class SupabaseBackend {
           library: 'Supabase authentication link',
         ),
       );
+    }
+  }
+
+  static String _authCallbackErrorText(Uri uri, Object error) {
+    final fragmentParameters = _authFragmentParameters(uri);
+    return [
+      uri.queryParameters['error'],
+      uri.queryParameters['error_description'],
+      fragmentParameters['error'],
+      fragmentParameters['error_description'],
+      error.toString(),
+    ].whereType<String>().join(' ');
+  }
+
+  static Map<String, String> _authFragmentParameters(Uri uri) {
+    try {
+      return Uri.splitQueryString(uri.fragment);
+    } on FormatException {
+      return const {};
     }
   }
 
@@ -199,7 +229,7 @@ class SupabaseBackend {
       return false;
     }
 
-    final fragmentParameters = Uri.splitQueryString(uri.fragment);
+    final fragmentParameters = _authFragmentParameters(uri);
     final hasAuthParameter =
         uri.queryParameters.keys.any(_authCallbackParameters.contains) ||
         fragmentParameters.keys.any(_authCallbackParameters.contains);
@@ -276,6 +306,7 @@ class SupabaseAuthService {
   SupabaseAuthService._();
 
   static bool _accountDeletionInProgress = false;
+  static String _googleAuthMode = 'login';
   static String? _googleDeletionReauthUserId;
   static DateTime? _googleDeletionReauthStartedAt;
 
@@ -327,6 +358,13 @@ class SupabaseAuthService {
     return metadata?['provider'] == 'google';
   }
 
+  static bool sessionUsesGoogleProvider(Session? session) {
+    final metadata = session?.user.appMetadata;
+    final providers = metadata?['providers'];
+    return (providers is List && providers.contains('google')) ||
+        metadata?['provider'] == 'google';
+  }
+
   static Future<AuthResponse> signIn({
     required String email,
     required String password,
@@ -335,11 +373,58 @@ class SupabaseAuthService {
     password: password,
   );
 
-  static Future<bool> signInWithGoogle() =>
-      SupabaseBackend.client.auth.signInWithOAuth(
+  static Future<bool> signInWithGoogle({String mode = 'login'}) async {
+    _googleAuthMode = mode == 'registration' ? 'registration' : 'login';
+    try {
+      final launched = await SupabaseBackend.client.auth.signInWithOAuth(
         OAuthProvider.google,
         redirectTo: SupabaseBackend.googleOAuthRedirectUri,
+        queryParams: {'prompt': 'select_account'},
       );
+      if (!launched) clearGoogleAuthMode();
+      return launched;
+    } catch (_) {
+      clearGoogleAuthMode();
+      rethrow;
+    }
+  }
+
+  static String get googleAuthMode => _googleAuthMode;
+
+  static void clearGoogleAuthMode() {
+    _googleAuthMode = 'login';
+  }
+
+  static String googleAuthFailureMessage(
+    String details, {
+    bool isRegistration = false,
+  }) {
+    final normalized = details.toLowerCase();
+    if (normalized.contains('not registered in luminhaw')) {
+      return isRegistration
+          ? 'Google sign-up is unavailable. Please create an account with your email and password.'
+          : 'This Google account is not registered in LUMINHAW. Please create an account first.';
+    }
+    if (normalized.contains('access_denied') ||
+        normalized.contains('user cancelled') ||
+        normalized.contains('user canceled') ||
+        normalized.contains('user closed')) {
+      return 'Google sign-in was cancelled.';
+    }
+    if (normalized.contains('socketexception') ||
+        normalized.contains('network') ||
+        normalized.contains('connection') ||
+        normalized.contains('timeout')) {
+      return 'Could not connect to Google. Check your internet connection and try again.';
+    }
+    if (normalized.contains('invalid') ||
+        normalized.contains('state') ||
+        normalized.contains('code verifier') ||
+        normalized.contains('oauth')) {
+      return 'Google sign-in could not be verified. Please try again.';
+    }
+    return 'Google sign-in could not be completed. Please try again.';
+  }
 
   static Future<bool> startGoogleAccountDeletionReauthentication() async {
     final user = currentUser;
@@ -347,6 +432,7 @@ class SupabaseAuthService {
       throw StateError('This account cannot verify deletion with Google.');
     }
 
+    clearGoogleAuthMode();
     _googleDeletionReauthUserId = user.id;
     _googleDeletionReauthStartedAt = DateTime.now();
     try {
@@ -474,7 +560,7 @@ class SupabaseAuthService {
     return SupabaseBackend.client.auth.signUp(
       email: email.trim(),
       password: password,
-      emailRedirectTo: SupabaseBackend._authRedirectUri,
+      emailRedirectTo: SupabaseBackend.signUpRedirectUri,
       data: {'full_name': name.trim()},
     );
   }
@@ -483,7 +569,7 @@ class SupabaseAuthService {
       SupabaseBackend.client.auth.resend(
         type: OtpType.signup,
         email: email.trim(),
-        emailRedirectTo: SupabaseBackend._authRedirectUri,
+        emailRedirectTo: SupabaseBackend.signUpRedirectUri,
       );
 
   static Future<void> resetPassword(String email) =>
@@ -575,10 +661,7 @@ class SupabaseAuthService {
 
     final response = await client.auth.updateUser(
       UserAttributes(
-        data: {
-          'full_name': normalizedName,
-          'location': location.trim(),
-        },
+        data: {'full_name': normalizedName, 'location': location.trim()},
       ),
     );
     if (user.emailConfirmedAt != null) {

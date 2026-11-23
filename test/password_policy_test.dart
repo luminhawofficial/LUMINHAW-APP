@@ -15,7 +15,7 @@ void main() {
       expect(PasswordPolicy.validate('Luminhaw@'), contains('number'));
       expect(
         PasswordPolicy.validate('Luminhaw2026'),
-        contains('special symbol'),
+        contains('special character'),
       );
     },
   );
@@ -23,6 +23,19 @@ void main() {
   test('rejects short passwords and whitespace as the only symbol', () {
     expect(PasswordPolicy.validate('Lum@26'), 'Use at least 8 characters');
     expect(PasswordPolicy.hasSpecialCharacter('Luminhaw2026 '), isFalse);
+  });
+
+  test('requires one of the specified special characters', () {
+    for (final symbol in '!@#\$%^&*'.split('')) {
+      expect(
+        PasswordPolicy.hasSpecialCharacter('Luminhaw2026$symbol'),
+        isTrue,
+        reason: symbol,
+      );
+    }
+
+    expect(PasswordPolicy.hasSpecialCharacter('Luminhaw2026?'), isFalse);
+    expect(PasswordPolicy.validate('Luminhaw2026?'), contains('special'));
   });
 
   test('rejects each example password that violates the policy', () {
